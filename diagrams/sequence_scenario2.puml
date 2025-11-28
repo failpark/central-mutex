@@ -1,0 +1,138 @@
+@startuml
+title Scenario 2: Message Loss (5% packet drop rate)
+
+actor "Node 1" as N1
+actor "Node 2" as N2
+participant "Coordinator" as C
+participant "Backup" as B
+participant "Network" as NET
+
+== Node 1 Request (REQUEST Lost) ==
+N1 -> NET: REQUEST(node_id=1, timestamp=100)
+activate N1
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: DROP (5%)
+destroy NET
+note right: Packet dropped\nNever reaches coordinator
+
+N1 -> N1: wait_for_grant()
+N1 -> N1: timeout_expires()
+note right: No GRANT received\nAfter timeout (e.g., 5s)
+
+== Node 1 Retry ==
+N1 -> N1: retry_count++
+N1 -> NET: REQUEST(node_id=1, timestamp=100)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> C: REQUEST(node_id=1, timestamp=100)
+activate C
+deactivate NET
+C -> C: queue.push(N1, 100)
+C -> C: current_holder = Some(N1)
+C -> NET: GRANT(node_id=1)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> N1: GRANT(node_id=1)
+deactivate NET
+deactivate C
+N1 -> N1: state = InCriticalSection
+
+== Node 2 Request (GRANT Lost) ==
+N2 -> NET: REQUEST(node_id=2, timestamp=150)
+activate N2
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> C: REQUEST(node_id=2, timestamp=150)
+deactivate NET
+activate C
+C -> C: queue.push(N2, 150)
+note right: N2 queued, waiting\nfor N1 to release
+deactivate C
+
+== Node 1 Releases ==
+N1 -> N1: use_resource() done
+N1 -> NET: RELEASE(node_id=1)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> C: RELEASE(node_id=1)
+deactivate NET
+deactivate N1
+activate C
+C -> C: current_holder = None
+C -> C: entry = queue.pop() → N2
+C -> C: current_holder = Some(N2)
+C -> NET: GRANT(node_id=2)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: DROP (5%)
+destroy NET
+note right: GRANT lost!\nN2 never receives it
+deactivate C
+
+== Node 2 Timeout & Retry ==
+N2 -> N2: timeout_waiting_for_grant()
+N2 -> N2: retry_count++
+note right: Coordinator thinks N2 has lock\nN2 thinks request was lost
+
+N2 -> NET: REQUEST(node_id=2, timestamp=150)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> C: REQUEST(node_id=2, timestamp=150)
+deactivate NET
+activate C
+C -> C: N2 already holder!
+C -> C: Duplicate request detected
+C -> NET: GRANT(node_id=2)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> N2: GRANT(node_id=2)
+deactivate NET
+deactivate C
+
+N2 -> N2: state = InCriticalSection
+N2 -> N2: use_resource()
+
+== Heartbeat Lost ==
+C -> NET: Heartbeat(state: holder=N2)
+activate C
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: DROP (5%)
+destroy NET
+note right: Heartbeat lost
+
+B -> B: check_timeout()
+activate B
+B -> B: time_since(last_hb) < THRESHOLD
+note right: One lost heartbeat OK\nWait for next (3x missed = failure)
+deactivate B
+
+== Next Heartbeat Succeeds ==
+C -> NET: Heartbeat(state: holder=N2)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: SEND (95%)
+NET -> B: Heartbeat(state: holder=N2)
+deactivate NET
+deactivate C
+activate B
+B --> C: HeartbeatAck
+B -> B: last_heartbeat = now()
+deactivate B
+
+== Node 2 Releases (RELEASE Lost) ==
+N2 -> N2: use_resource() done
+N2 -> NET: RELEASE(node_id=2)
+activate NET
+NET -> NET: simulate_packet_loss()\nreturn: DROP (5%)
+destroy NET
+deactivate N2
+note right: RELEASE lost!\nCoordinator never notified
+
+== Coordinator Timeout on Release ==
+C -> C: check_holder_timeout()
+activate C
+C -> C: N2 held lock too long
+C -> C: current_holder = None
+C -> C: log: "N2 timeout, reclaiming"
+note right: After timeout threshold\nAssume node failed
+deactivate C
+
+@enduml

@@ -1,0 +1,75 @@
+@startuml
+!define COORDINATOR #FFB6C1
+!define NODE #B0E0E6
+!define FAILED #D3D3D3
+
+package "Centralized Mutex System" {
+	
+	component "Coordinator" <<COORDINATOR>> as coord {
+		[Request Queue]
+		[Grant Logic]
+		[Heartbeat Monitor]
+	}
+	
+	component "Node 1" <<NODE>> as n1 {
+		[Client Logic]
+		[UDP Socket]
+		[Retry Timer]
+	}
+	
+	component "Node 2" <<NODE>> as n2 {
+		[Client Logic]
+		[UDP Socket]
+		[Retry Timer]
+	}
+	
+	component "Node 3" <<NODE>> as n3 {
+		[Client Logic]
+		[UDP Socket]
+		[Retry Timer]
+	}
+	
+	component "Node 4" <<NODE>> as n4 {
+		[Client Logic]
+		[UDP Socket]
+		[Retry Timer]
+	}
+	
+	component "Node 5" <<NODE>> as n5 {
+		[Client Logic]
+		[UDP Socket]
+		[Retry Timer]
+	}
+	
+	component "Backup Coordinator" <<COORDINATOR>> as backup {
+		[Standby Mode]
+		[Election Logic]
+	}
+}
+
+n1 -[#blue]-> coord : REQUEST
+coord -[#green]-> n1 : GRANT
+n1 -[#orange]-> coord : RELEASE
+
+n2 -[#blue]-> coord : REQUEST
+n3 -[#blue]-> coord : REQUEST
+n4 -[#blue]-> coord : REQUEST
+n5 -[#blue]-> coord : REQUEST
+
+coord <-[#red]-> backup : Heartbeat\nState Sync
+
+note right of coord
+	**Coordinator State:**
+	- Queue: [Node_ID, Timestamp]
+	- Current_Holder: Option<Node_ID>
+	- Heartbeat: periodic to backup
+end note
+
+note right of n1
+	**Node State:**
+	- State: {Idle, Waiting, InCS}
+	- Request_Timestamp
+	- Timeout counters
+end note
+
+@enduml

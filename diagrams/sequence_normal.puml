@@ -1,0 +1,70 @@
+@startuml
+title Normal Operation - Centralized Mutual Exclusion
+
+actor "Node 1" as N1
+actor "Node 2" as N2
+participant "Coordinator" as C
+participant "Backup" as B
+
+== Initialization ==
+C -> B: Heartbeat (state: idle)
+activate B
+B --> C: HeartbeatAck
+deactivate B
+
+== Node 1 Requests Access ==
+N1 -> N1: Random interval expires
+activate N1
+N1 -> N1: state = Waiting
+N1 -> C: REQUEST(node_id=1, timestamp=100)
+activate C
+C -> C: queue.push(N1, 100)
+C -> C: current_holder = None
+C -> C: current_holder = Some(N1)
+C --> N1: GRANT(node_id=1)
+deactivate C
+N1 -> N1: state = InCriticalSection
+N1 -> N1: use_resource(2-5s)
+
+== Node 2 Requests Access (Blocked) ==
+N2 -> N2: Random interval expires
+activate N2
+N2 -> N2: state = Waiting
+N2 -> C: REQUEST(node_id=2, timestamp=150)
+activate C
+C -> C: queue.push(N2, 150)
+C -> C: current_holder = Some(N1)
+note right: No immediate GRANT\nN2 stays in queue
+deactivate C
+
+== Periodic Heartbeat ==
+C -> B: Heartbeat(state: holder=N1, queue=[N2])
+activate B
+B --> C: HeartbeatAck
+B -> B: last_heartbeat = now()
+deactivate B
+
+== Node 1 Releases ==
+N1 -> N1: Resource usage done
+N1 -> N1: state = Idle
+N1 -> C: RELEASE(node_id=1)
+deactivate N1
+activate C
+C -> C: current_holder = None
+C -> C: entry = queue.pop()
+C -> C: current_holder = Some(N2)
+C --> N2: GRANT(node_id=2)
+deactivate C
+
+== Node 2 Uses Resource ==
+N2 -> N2: state = InCriticalSection
+N2 -> N2: use_resource(2-5s)
+N2 -> N2: state = Idle
+N2 -> C: RELEASE(node_id=2)
+deactivate N2
+activate C
+C -> C: current_holder = None
+C -> C: queue is empty
+deactivate C
+
+@enduml

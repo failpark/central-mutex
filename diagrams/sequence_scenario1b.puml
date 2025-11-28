@@ -1,0 +1,86 @@
+@startuml
+title Scenario 1b: Coordinator Fail-Stop Failure
+
+actor "Node 1" as N1
+actor "Node 2" as N2
+participant "Coordinator" as C
+participant "Backup" as B
+
+== Normal Operation with Heartbeat ==
+C -> B: Heartbeat(state: idle)
+activate B
+B --> C: HeartbeatAck
+B -> B: last_heartbeat = now()
+deactivate B
+
+N1 -> C: REQUEST(node_id=1, timestamp=100)
+activate N1
+activate C
+C -> C: current_holder = Some(N1)
+C --> N1: GRANT(node_id=1)
+N1 -> N1: state = InCriticalSection
+
+== Regular Heartbeat ==
+C -> B: Heartbeat(state: holder=N1)
+activate B
+B --> C: HeartbeatAck
+B -> B: last_heartbeat = now()
+deactivate B
+
+== Coordinator Fails ==
+C -> C: !! FAILURE !!
+destroy C
+note right of C: Fail-stop\nNo more messages\nNo heartbeats
+
+== Node 2 Attempts Request ==
+N2 -> C: REQUEST(node_id=2, timestamp=200)
+activate N2
+note right of N2: Packet sent but\nno coordinator to receive
+
+== Backup Detects Failure ==
+B -> B: check_heartbeat_timeout()
+activate B
+B -> B: time_since(last_heartbeat) > THRESHOLD
+note right: No heartbeat for\ne.g., 3x heartbeat interval
+
+== Backup Promotes to Primary ==
+B -> B: promote_to_primary()
+B -> B: is_active = true
+B -> B: Reconstruct state:\n- current_holder = Unknown\n- queue = Empty
+note right: Conservative approach:\nAssume no holder
+
+== Node 1 Finishes (Sends to Old Coordinator) ==
+N1 -> C: RELEASE(node_id=1)
+deactivate N1
+note right: Message lost,\ncoordinator dead
+
+== Node 2 Timeout & Retry ==
+N2 -> N2: timeout_waiting_for_grant()
+N2 -> N2: retry_count++
+N2 -> N2: switch_coordinator()
+N2 -> B: REQUEST(node_id=2, timestamp=200)
+activate B
+B -> B: queue.push(N2, 200)
+B -> B: current_holder = None
+B -> B: current_holder = Some(N2)
+B --> N2: GRANT(node_id=2)
+deactivate B
+
+== Node 2 Proceeds ==
+N2 -> N2: state = InCriticalSection
+N2 -> N2: use_resource()
+N2 -> N2: state = Idle
+N2 -> B: RELEASE(node_id=2)
+deactivate N2
+activate B
+B -> B: current_holder = None
+deactivate B
+
+== Node 1 Realizes Coordinator Changed ==
+N1 -> N1: Periodic check or\nnext request attempt
+activate N1
+N1 -> N1: switch_coordinator()
+N1 -> B: Future requests go here
+deactivate N1
+
+@enduml

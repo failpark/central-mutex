@@ -1,0 +1,80 @@
+@startuml
+title Scenario 1: Node Fail-Stop Failure (Holder Crashes)
+
+actor "Node 1" as N1
+actor "Node 2" as N2
+actor "Node 3" as N3
+participant "Coordinator" as C
+participant "Backup" as B
+
+== Normal Request Flow ==
+N1 -> C: REQUEST(node_id=1, timestamp=100)
+activate N1
+activate C
+C -> C: queue.push(N1, 100)
+C -> C: current_holder = Some(N1)
+C --> N1: GRANT(node_id=1)
+deactivate C
+N1 -> N1: state = InCriticalSection
+N1 -> N1: use_resource()
+
+== Node 2 Requests (Queued) ==
+N2 -> C: REQUEST(node_id=2, timestamp=150)
+activate N2
+activate C
+C -> C: queue.push(N2, 150)
+note right: N2 waits in queue
+deactivate C
+
+== Node 3 Requests (Queued) ==
+N3 -> C: REQUEST(node_id=3, timestamp=180)
+activate N3
+activate C
+C -> C: queue.push(N3, 180)
+note right: N3 waits in queue
+deactivate C
+
+== Node 1 Fails (Fail-Stop) ==
+N1 -> N1: !! FAILURE !!
+N1 -> N1: state = Failed
+note right of N1: Node stops processing\nNo RELEASE sent\nFail-stop or fail-stop-return
+
+== Coordinator Detects Timeout ==
+C -> C: check_holder_timeout()
+activate C
+C -> C: time_since(N1.granted) > TIMEOUT
+note right: No RELEASE received\nAfter timeout threshold\n(e.g., 10s)
+
+== Coordinator Reclaims Resource ==
+C -> C: current_holder = None
+C -> C: log: "N1 timeout, reclaiming"
+C -> C: entry = queue.pop() → N2
+C -> C: current_holder = Some(N2)
+C --> N2: GRANT(node_id=2)
+deactivate C
+
+== Node 2 Proceeds ==
+N2 -> N2: state = InCriticalSection
+N2 -> N2: use_resource()
+N2 -> N2: state = Idle
+N2 -> C: RELEASE(node_id=2)
+deactivate N2
+activate C
+C -> C: current_holder = None
+C -> C: entry = queue.pop() → N3
+C -> C: current_holder = Some(N3)
+C --> N3: GRANT(node_id=3)
+deactivate C
+
+== Node 3 Proceeds ==
+N3 -> N3: state = InCriticalSection
+deactivate N3
+
+== Optional: Node 1 Recovery (Fail-Stop-Return) ==
+N1 -> N1: Recovery after interval
+activate N1
+N1 -> N1: state = Idle
+N1 -> N1: Reset internal state
+note right: Can request again later
+
+@enduml

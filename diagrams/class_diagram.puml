@@ -1,0 +1,139 @@
+@startuml
+skinparam classAttributeIconSize 0
+
+class Coordinator {
+  - node_id: NodeId
+  - socket: UdpSocket
+  - request_queue: VecDeque<QueueEntry>
+  - current_holder: Option<NodeId>
+  - backup_addr: SocketAddr
+  - last_heartbeat_sent: Instant
+  - node_timeouts: HashMap<NodeId, Instant>
+  
+  + new(config: Config) -> Self
+  + run() -> Result<()>
+  - handle_request(msg: Request, from: SocketAddr)
+  - handle_release(msg: Release, from: SocketAddr)
+  - grant_next_in_queue()
+  - send_grant(to: NodeId)
+  - send_heartbeat()
+  - check_holder_timeout()
+  - reclaim_resource()
+}
+
+class BackupCoordinator {
+  - node_id: NodeId
+  - socket: UdpSocket
+  - primary_addr: SocketAddr
+  - last_heartbeat_received: Instant
+  - is_active: bool
+  - timeout_threshold: Duration
+  
+  + new(config: Config) -> Self
+  + run() -> Result<()>
+  - monitor_heartbeat()
+  - promote_to_primary()
+  - reconstruct_state()
+}
+
+class Node {
+  - node_id: NodeId
+  - socket: UdpSocket
+  - coordinator_addr: SocketAddr
+  - backup_addr: SocketAddr
+  - state: NodeState
+  - request_timestamp: Option<Instant>
+  - retry_count: u32
+  - max_retries: u32
+  - cs_duration: Duration
+  
+  + new(config: Config) -> Self
+  + run() -> Result<()>
+  - request_access()
+  - enter_critical_section()
+  - use_resource()
+  - exit_critical_section()
+  - handle_grant(msg: Grant)
+  - retry_request()
+  - switch_coordinator()
+  - simulate_failure()
+}
+
+enum NodeState {
+  Idle
+  Waiting
+  InCriticalSection
+  Failed
+}
+
+class Message <<enum>> {
+  Request { node_id: NodeId, timestamp: u64 }
+  Grant { node_id: NodeId }
+  Release { node_id: NodeId }
+  Heartbeat { state: CoordinatorState }
+  HeartbeatAck
+}
+
+class QueueEntry {
+  + node_id: NodeId
+  + timestamp: u64
+  + addr: SocketAddr
+  + retries: u32
+  
+  + new(node_id: NodeId, timestamp: u64, addr: SocketAddr) -> Self
+}
+
+class Config {
+  + node_id: NodeId
+  + bind_addr: SocketAddr
+  + coordinator_addr: SocketAddr
+  + backup_addr: Option<SocketAddr>
+  + heartbeat_interval: Duration
+  + timeout_duration: Duration
+  + failure_probability: f64
+  + message_loss_probability: f64
+  
+  + from_args() -> Self
+}
+
+class NetworkLayer {
+  - socket: UdpSocket
+  - message_loss_rate: f64
+  - rng: ThreadRng
+  
+  + new(socket: UdpSocket, loss_rate: f64) -> Self
+  + send(msg: &Message, to: SocketAddr) -> Result<()>
+  + recv() -> Result<(Message, SocketAddr)>
+  - simulate_packet_loss() -> bool
+}
+
+class FailureSimulator {
+  - failure_probability: f64
+  - min_duration: Duration
+  - max_duration: Duration
+  - permanent_probability: f64
+  - rng: ThreadRng
+  
+  + new(config: FailureConfig) -> Self
+  + should_fail() -> bool
+  + get_failure_duration() -> Option<Duration>
+  + is_permanent() -> bool
+}
+
+Coordinator "1" -- "1" NetworkLayer : uses
+Node "1" -- "1" NetworkLayer : uses
+BackupCoordinator "1" -- "1" NetworkLayer : uses
+
+Coordinator "1" -- "*" QueueEntry : maintains
+Node "1" -- "1" NodeState : has
+Node "1" -- "1" FailureSimulator : uses
+
+Coordinator ..> Message : sends/receives
+Node ..> Message : sends/receives
+BackupCoordinator ..> Message : sends/receives
+
+Coordinator -- BackupCoordinator : monitors
+Node -- Coordinator : communicates
+Node -- BackupCoordinator : fallback
+
+@enduml
