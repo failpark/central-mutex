@@ -245,8 +245,8 @@ impl Coordinator {
 
 		loop {
 			tokio::select! {
-					msg_result = self.network.receive_message() => {
-							if let Ok((msg, src)) = msg_result {
+					msg_result = self.network.recv_message() => {
+							if let Some((msg, src)) = msg_result {
 									self.handle_message(msg, src).await;
 							}
 					}
