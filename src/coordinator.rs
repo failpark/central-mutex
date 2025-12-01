@@ -3,9 +3,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use log::{debug, warn, info};
+use tokio::time::{interval, Duration};
 
-use crate::config::{GRANT_ACK_TIMEOUT, QUEUE_ENTRY_TIMEOUT};
-use crate::message::{Message, MessagePayload};
+use crate::config::{GRANT_ACK_TIMEOUT, QUEUE_ENTRY_TIMEOUT, HEARTBEAT_INTERVAL, RELEASE_TIMEOUT};
+use crate::message::{Message, MessagePayload, CoordinatorState};
 use crate::network::NetworkLayer;
 use crate::types::NodeId;
 
@@ -194,6 +195,71 @@ impl Coordinator {
         } else {
             warn!("[COORD] No address found for node {} when sending GRANT", node_id);
         }
+    }
+
+    pub async fn run(&mut self) {
+        let mut heartbeat_interval = interval(HEARTBEAT_INTERVAL);
+        let mut timeout_check_interval = interval(Duration::from_secs(1));
+
+        loop {
+            tokio::select! {
+                msg_result = self.network.receive_message() => {
+                    if let Ok((msg, src)) = msg_result {
+                        self.handle_message(msg, src).await;
+                    }
+                }
+                _ = heartbeat_interval.tick() => {
+                    self.send_heartbeat().await;
+                }
+                _ = timeout_check_interval.tick() => {
+                    self.check_timeouts().await;
+                }
+            }
+        }
+    }
+
+    async fn send_heartbeat(&self) {
+        let state = CoordinatorState {
+            term: self.term,
+            current_holder: self.current_holder,
+            queue: self.request_queue.iter()
+                .map(|e| (e.node_id, e.enqueued_at))
+                .collect(),
+        };
+
+        let msg = Message {
+            term: self.term,
+            payload: MessagePayload::Heartbeat { state },
+        };
+
+        self.network.send_message(&msg, self.backup_addr).await;
+        info!("[COORD-{}] Sent heartbeat to backup", self.node_id);
+    }
+
+    async fn check_timeouts(&mut self) {
+        let now = now_millis();
+
+        // Check pending_grant timeout
+        if let Some((pending_node, grant_time)) = self.pending_grant {
+            if now - grant_time > GRANT_ACK_TIMEOUT.as_millis() as u64 {
+                warn!("[COORD-{}] TIMEOUT: Node {} failed to ACK GRANT", self.node_id, pending_node);
+                self.pending_grant = None;
+                self.grant_next_in_queue().await;
+            }
+        }
+
+        // Check holder_grant_time timeout  
+        if let Some(grant_time) = self.holder_grant_time {
+            if now - grant_time > RELEASE_TIMEOUT.as_millis() as u64 {
+                warn!("[COORD-{}] TIMEOUT: Holder {:?} failed to RELEASE", self.node_id, self.current_holder);
+                self.current_holder = None;
+                self.holder_grant_time = None;
+                self.grant_next_in_queue().await;
+            }
+        }
+
+        // Cleanup stale queue entries
+        self.cleanup_stale_queue_entries();
     }
 }
 
