@@ -1,11 +1,10 @@
-mod types;
+mod backup;
 mod config;
+mod coordinator;
+mod failure;
 mod message;
 mod network;
-mod coordinator;
-mod backup;
 mod node;
-mod failure;
+mod types;
 
-fn main() {
-}
+fn main() {}
