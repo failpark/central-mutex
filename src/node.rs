@@ -18,7 +18,6 @@ use rand::Rng;
 use tokio::time::{
 	interval,
 	sleep,
-	timeout,
 };
 
 use crate::{

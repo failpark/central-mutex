@@ -1,6 +1,16 @@
-use std::sync::Arc;
+#![allow(clippy::pedantic)]
+#![allow(clippy::style)]
+#![allow(clippy::nursery)]
 
-use clap::Parser;
+use std::{
+	net::SocketAddr,
+	sync::Arc,
+};
+
+use clap::{
+	Parser,
+	ValueEnum,
+};
 
 mod backup;
 mod config;
@@ -16,12 +26,19 @@ use coordinator::Coordinator;
 use network::NetworkLayer;
 use node::Node;
 
+#[derive(ValueEnum, Clone)]
+enum Role {
+	Coordinator,
+	Backup,
+	Node,
+}
+
 #[derive(Parser)]
 #[command(name = "mutex")]
 #[command(about = "Distributed mutual exclusion system")]
 struct Args {
 	#[arg(long, help = "Role: coordinator, backup, or node")]
-	role: String,
+	role: Role,
 
 	#[arg(long, help = "Node ID")]
 	id: u32,
@@ -45,38 +62,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	let args = Args::parse();
 
-	let bind_addr = format!("0.0.0.0:{}", args.port);
-	let network = Arc::new(NetworkLayer::new(&bind_addr).await?);
+	let bind_addr: std::net::SocketAddr = format!("0.0.0.0:{}", args.port).parse()?;
+	let network = Arc::new(NetworkLayer::new(bind_addr, 0.0).await?);
 
-	match args.role.as_str() {
-		"coordinator" => {
+	match args.role {
+		Role::Coordinator => {
 			let backup_addr = args
 				.backup
-				.ok_or("Coordinator role requires --backup argument")?;
-			let coordinator = Coordinator::new(args.id, network, &backup_addr).await?;
-			coordinator.run().await?;
+				.ok_or("Coordinator role requires --backup argument")?
+				.parse::<SocketAddr>()?;
+			let mut coordinator = Coordinator::new(args.id, 1, backup_addr, network);
+			coordinator.run().await;
 		}
-		"backup" => {
+		Role::Backup => {
 			let primary_addr = args
 				.primary
-				.ok_or("Backup role requires --primary argument")?;
-			let backup = Backup::new(args.id, network, &primary_addr).await?;
-			backup.run().await?;
+				.ok_or("Backup role requires --primary argument")?
+				.parse::<SocketAddr>()?;
+			let mut backup = Backup::new(args.id, 1, primary_addr, network);
+			backup.run().await;
 		}
-		"node" => {
-			let coord_addr = args.coord.ok_or("Node role requires --coord argument")?;
-			let backup_addr = args.backup.ok_or("Node role requires --backup argument")?;
-			let node = Node::new(args.id, network, &coord_addr, &backup_addr).await?;
-			node.run().await?;
-		}
-		_ => {
-			return Err(
-				format!(
-					"Invalid role '{}'. Must be coordinator, backup, or node",
-					args.role
-				)
-				.into(),
-			);
+		Role::Node => {
+			let coord_addr = args
+				.coord
+				.ok_or("Node role requires --coord argument")?
+				.parse::<SocketAddr>()?;
+			let backup_addr_node = args
+				.backup
+				.ok_or("Node role requires --backup argument")?
+				.parse::<SocketAddr>()?;
+			let mut node = Node::new(args.id, bind_addr, coord_addr, backup_addr_node, network);
+			node.run().await;
 		}
 	}
 

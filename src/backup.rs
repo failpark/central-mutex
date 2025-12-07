@@ -13,10 +13,7 @@ use log::{
 	info,
 	warn,
 };
-use tokio::time::{
-	interval,
-	Duration,
-};
+use tokio::time::interval;
 
 use crate::{
 	config::{
